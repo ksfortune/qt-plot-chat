@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Редактор динамических библиотек</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#081a33;color:#d9edff;font:15px Consolas,'Courier New',monospace}
+main{max-width:1000px;margin:32px auto;padding:0 20px}h1{color:#46d4ed;font-size:27px;letter-spacing:1px}p{color:#adc5df;line-height:1.6}
+.panel{background:#112e51;border:1px solid #385f84;border-radius:8px;padding:22px;margin:16px 0}
+label{display:block;color:#98bdd9;margin:14px 0 7px;font-size:13px;font-weight:bold}
+input,select,textarea{width:100%;background:#061b33;border:1px solid #477397;border-radius:5px;color:#eef8ff;padding:10px;font:14px Consolas,'Courier New',monospace}
+textarea{height:320px;resize:vertical;line-height:1.5}button{background:#40d0ee;color:#071b35;border:0;border-radius:5px;padding:12px 17px;font:700 14px Consolas,monospace;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}.secondary{background:#19456e;color:#e4f6ff;border:1px solid #4481ad}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}pre{background:#061b33;border:1px solid #365f85;border-radius:5px;padding:13px;white-space:pre-wrap;overflow-wrap:anywhere;min-height:42px}
+small{color:#9bb6d1}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:650px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main>
+<h1>◈ РЕДАКТОР ФУНКЦИЙ</h1>
+<div class="panel">
+<label for="functions">ВЫБОР ФУНКЦИИ</label>
+<select id="functions"><option value="">+ Новая функция</option></select>
+<div class="actions"><button class="secondary" id="reload" type="button">↻ ОБНОВИТЬ СПИСОК</button><button class="secondary" id="new" type="button">+ СОЗДАТЬ НОВУЮ</button></div>
+<div class="grid"><div><label for="surname">АВТОР</label><input id="surname" maxlength="60" placeholder="Ксения" autocomplete="off"></div><div><label for="title">НАЗВАНИЕ ФУНКЦИИ</label><input id="title" maxlength="70" placeholder="Моя волна" autocomplete="off"></div></div>
+<label>РЕЖИМ</label><pre id="mode">Новая библиотека</pre>
+<label for="code">ИСХОДНЫЙ КОД C++17</label>
+<textarea id="code" spellcheck="false"></textarea>
+<div class="actions"><button id="upload" type="button">▶ СОХРАНИТЬ И СКОМПИЛИРОВАТЬ</button></div>
+<label>РЕЗУЛЬТАТ КОМПИЛЯЦИИ</label><pre id="result">Готово к работе</pre>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const template=`#include <cmath>
+
+#if defined(_WIN32)
+#define API extern "C" __declspec(dllexport)
+#else
+#define API extern "C" __attribute__((visibility("default")))
+#endif
+
+API const char* function_name() {
+    return "Моя волна";
+}
+
+API const char* function_symbol() {
+    return "calc_my_wave";
+}
+
+API double calc_my_wave(double x, double t, double a) {
+    return a * std::sin(x - 2.0 * t);
+}`;
+let selectedId='';
+function fresh(){selectedId='';$('functions').value='';$('surname').value='';$('title').value='';$('code').value=template;$('mode').textContent='Новая библиотека';$('result').textContent='Введите фамилию и код.';}
+async function api(url,options){const response=await fetch(url,options);const data=await response.json();if(!response.ok||!data.ok)throw Error(data.message||'Ошибка HTTP '+response.status);return data;}
+async function loadList(preferredId=''){
+ const data=await api('/api/functions');const select=$('functions');select.replaceChildren();
+ select.add(new Option('+ Создать новую функцию',''));
+ for(const f of data.functions){select.add(new Option(f.name+(f.editable?'  ✎':'  (только чтение)'),f.id));}
+ if(preferredId&&data.functions.some(f=>f.id===preferredId))select.value=preferredId;
+ await choose();
+}
+async function choose(){
+ const id=$('functions').value; if(!id){fresh();return;}
+ selectedId='';$('mode').textContent='Загрузка...';
+ try {
+  const data=await api('/api/source?id='+encodeURIComponent(id));
+  selectedId=id;$('surname').value=data.surname;$('title').value=data.title||'';$('code').value=data.code;
+  $('mode').textContent='Редактирование: '+id;
+  $('result').textContent='Исходник загружен. Сохрани изменения кнопкой ниже.';
+ }catch(e){
+  $('mode').textContent='Системный плагин — только расчёт';$('code').value='';$('surname').value='';$('title').value='';
+  $('result').textContent=e.message+'\nДля создания своей версии нажми «Создать новую».';
+ }
+}
+$('functions').addEventListener('change',choose);
+$('new').addEventListener('click',fresh);
+$('reload').addEventListener('click',()=>loadList($('functions').value).catch(e=>$('result').textContent=e.message));
+$('upload').addEventListener('click',async()=>{
+ if($('functions').value && !selectedId){$('result').textContent='Системный плагин нельзя изменять. Создай новую функцию.';return;}
+ const button=$('upload');button.disabled=true;$('result').textContent='Компиляция на сервере...';
+ try{
+  const data=await api('/api/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({surname:$('surname').value,title:$('title').value,code:$('code').value,replaceId:selectedId})});
+  await loadList(data.id);$('result').textContent='✓ '+data.message;
+ }catch(e){$('result').textContent='✕ '+e.message;}finally{button.disabled=false;}
+});
+const requested=new URLSearchParams(location.search).get('function')||'';
+loadList(requested).catch(e=>$('result').textContent='Не удалось загрузить функции: '+e.message);
+</script>
+</body></html>
